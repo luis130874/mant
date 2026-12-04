@@ -1,0 +1,843 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Identity & Validation Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function authEmail() {
+      return ('email' in request.auth.token && request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isVerified() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        authEmail().size() > 0;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isTokenSuperAdmin() {
+      return isVerified() && ('role' in request.auth.token) && request.auth.token.role == 'super_admin';
+    }
+
+    function userExists() {
+      return isVerified() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isTokenSuperAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))) ||
+        (userExists() && userDoc().activo == true && userDoc().role == 'super_admin');
+    }
+
+    function isCompanyMember(empresaId) {
+      return isSuperAdmin() || (
+        userExists() &&
+        userDoc().activo == true &&
+        userDoc().empresaCodigo == empresaId
+      );
+    }
+
+    function isCompanyAdmin(empresaId) {
+      return isSuperAdmin() || (
+        userExists() &&
+        userDoc().activo == true &&
+        userDoc().role == 'company_admin' &&
+        userDoc().empresaCodigo == empresaId
+      );
+    }
+
+    function hasMod(moduloKey) {
+      return userDoc().permisos is map &&
+        userDoc().permisos.modulos is map &&
+        moduloKey in userDoc().permisos.modulos &&
+        userDoc().permisos.modulos[moduloKey] == true;
+    }
+
+    function hasAct(accionKey) {
+      return userDoc().permisos is map &&
+        userDoc().permisos.acciones is map &&
+        accionKey in userDoc().permisos.acciones &&
+        userDoc().permisos.acciones[accionKey] == true;
+    }
+
+    function canWriteCompanyModulo(empresaId, moduloId) {
+      return isSuperAdmin() || (
+        userExists() &&
+        userDoc().activo == true &&
+        userDoc().empresaCodigo == empresaId && (
+          userDoc().role == 'company_admin' || (
+            (moduloId == 'equipos' && hasMod('equipos') && (hasAct('crear_editar') || hasAct('eliminar'))) ||
+            (moduloId == 'instrumentos' && (hasMod('instrumentos') || hasMod('calibracion')) && (hasAct('crear_editar') || hasAct('eliminar'))) ||
+            (moduloId == 'historial' && (hasMod('preventivos') || hasMod('plan')) && (hasAct('cerrar_ordenes') || hasAct('crear_editar') || hasAct('eliminar'))) ||
+            (moduloId == 'correctivos' && hasMod('correctivos') && (hasAct('emitir_ordenes') || hasAct('cerrar_ordenes') || hasAct('crear_editar') || hasAct('eliminar'))) ||
+            (moduloId == 'ordenesTrabajo' && hasMod('ordenes') && (hasAct('emitir_ordenes') || hasAct('cerrar_ordenes') || hasAct('crear_editar') || hasAct('eliminar'))) ||
+            (moduloId == 'calibraciones' && (hasMod('calibracion') || hasMod('instrumentos')) && (hasAct('emitir_ordenes') || hasAct('cerrar_ordenes') || hasAct('crear_editar') || hasAct('eliminar'))) ||
+            (moduloId in ['repuestos', 'movimientosRepuestos'] && (
+              (hasMod('repuestos') && (hasAct('gestionar_stock') || hasAct('crear_editar') || hasAct('eliminar'))) ||
+              (hasAct('cerrar_ordenes') && (hasMod('preventivos') || hasMod('correctivos') || hasMod('ordenes') || hasMod('calibracion')))
+            )) ||
+            (moduloId == 'tecnicos' && hasMod('tecnicos') && (hasAct('crear_editar') || hasAct('eliminar'))) ||
+            (moduloId == 'sistemas' && hasMod('configuracion') && (hasAct('crear_editar') || hasAct('eliminar')))
+          )
+        )
+      );
+    }
+
+    function canDeleteCompanyModuloRecord(empresaId, moduloId) {
+      return isSuperAdmin() || (
+        userExists() &&
+        userDoc().activo == true &&
+        userDoc().empresaCodigo == empresaId && (
+          userDoc().role == 'company_admin' || (
+            hasAct('eliminar') && (
+              (moduloId == 'historial' && (hasMod('preventivos') || hasMod('plan'))) ||
+              (moduloId == 'correctivos' && hasMod('correctivos')) ||
+              (moduloId == 'ordenesTrabajo' && hasMod('ordenes')) ||
+              (moduloId == 'calibraciones' && (hasMod('calibracion') || hasMod('instrumentos'))) ||
+              (moduloId == 'movimientosRepuestos' && hasMod('repuestos'))
+            )
+          )
+        )
+      );
+    }
+
+    function canCloseOrValidateCompanyModulo(empresaId, moduloId) {
+      return isSuperAdmin() || (
+        userExists() &&
+        userDoc().activo == true &&
+        userDoc().empresaCodigo == empresaId && (
+          userDoc().role == 'company_admin' || (
+            hasAct('cerrar_ordenes') && (
+              (moduloId == 'historial' && (hasMod('preventivos') || hasMod('plan'))) ||
+              (moduloId == 'correctivos' && hasMod('correctivos')) ||
+              (moduloId == 'ordenesTrabajo' && hasMod('ordenes')) ||
+              (moduloId == 'calibraciones' && (hasMod('calibracion') || hasMod('instrumentos')))
+            )
+          )
+        )
+      );
+    }
+
+    function isActiveUser() {
+      return isSuperAdmin() || (userExists() && userDoc().activo == true);
+    }
+
+    // 3. Entity Validation Blueprints (Anti-Update-Gap & Type/Size Guards)
+    function isValidPermisos(p) {
+      return p is map &&
+        p.keys().hasAll(['modulos', 'acciones']) &&
+        p.keys().hasOnly(['modulos', 'acciones']) &&
+        p.modulos is map &&
+        p.modulos.keys().hasOnly([
+          'dashboard', 'plan', 'calibracion', 'preventivos', 'correctivos',
+          'ordenes', 'equipos', 'instrumentos', 'repuestos', 'clientes',
+          'tecnicos', 'configuracion', 'usuarios', 'manual'
+        ]) &&
+        p.acciones is map &&
+        p.acciones.keys().hasOnly([
+          'crear_editar', 'emitir_ordenes', 'cerrar_ordenes',
+          'eliminar', 'gestionar_stock', 'imprimir_pdf'
+        ]);
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'nombre', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'nombre', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.nombre is string && data.nombre.size() >= 1 && data.nombre.size() <= 150 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'nombre', 'role', 'empresaCodigo', 'empresaNombre', 'permisos', 'activo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'nombre', 'cargo', 'role', 'empresaCodigo', 'empresaNombre', 'permisos', 'activo', 'inviteId', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.nombre is string && data.nombre.size() >= 1 && data.nombre.size() <= 150 &&
+        (!('cargo' in data) || (data.cargo is string && data.cargo.size() <= 120)) &&
+        data.role in ['super_admin', 'company_admin', 'company_user'] &&
+        data.empresaCodigo is string && data.empresaCodigo.size() <= 64 && data.empresaCodigo.matches('^[a-zA-Z0-9_\\-]*$') &&
+        data.empresaNombre is string && data.empresaNombre.size() <= 200 &&
+        isValidPermisos(data.permisos) &&
+        data.activo is bool &&
+        (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserInvite(data) {
+      return data.keys().hasAll(['id', 'email', 'nombre', 'role', 'empresaCodigo', 'empresaNombre', 'permisos', 'activo', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'email', 'nombre', 'cargo', 'role', 'empresaCodigo', 'empresaNombre', 'permisos', 'activo', 'claimedUid', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.nombre is string && data.nombre.size() >= 1 && data.nombre.size() <= 150 &&
+        (!('cargo' in data) || (data.cargo is string && data.cargo.size() <= 120)) &&
+        data.role in ['super_admin', 'company_admin', 'company_user'] &&
+        data.empresaCodigo is string && data.empresaCodigo.size() <= 64 && data.empresaCodigo.matches('^[a-zA-Z0-9_\\-]*$') &&
+        data.empresaNombre is string && data.empresaNombre.size() <= 200 &&
+        isValidPermisos(data.permisos) &&
+        data.activo is bool &&
+        (!('claimedUid' in data) || (data.claimedUid is string && data.claimedUid.size() <= 128)) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function matchesActiveInvite(data, inv) {
+      return inv.activo == true &&
+        (!('claimedUid' in inv) || inv.claimedUid == '') &&
+        inv.email.lower() == authEmail() &&
+        data.email.lower() == inv.email.lower() &&
+        data.role == inv.role &&
+        data.empresaCodigo == inv.empresaCodigo &&
+        data.empresaNombre == inv.empresaNombre &&
+        data.permisos == inv.permisos &&
+        data.activo == true;
+    }
+
+    function isValidEmpresa(data) {
+      return data.keys().hasAll(['codigo', 'nombre', 'rut', 'direccion', 'telefono', 'correo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['codigo', 'nombre', 'rut', 'direccion', 'telefono', 'correo', 'logo', 'trabaja_terceros', 'createdAt', 'updatedAt']) &&
+        data.codigo is string && data.codigo.size() >= 1 && data.codigo.size() <= 64 && data.codigo.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.nombre is string && data.nombre.size() >= 1 && data.nombre.size() <= 200 &&
+        data.rut is string && data.rut.size() <= 40 &&
+        data.direccion is string && data.direccion.size() <= 300 &&
+        data.telefono is string && data.telefono.size() <= 60 &&
+        data.correo is string && data.correo.size() <= 200 &&
+        (!('logo' in data) || (data.logo is string && data.logo.size() <= 450000)) &&
+        (!('trabaja_terceros' in data) || data.trabaja_terceros is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmpresaModuloDatos(data) {
+      return data.keys().hasAll(['empresaCodigo', 'modulo', 'items', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['empresaCodigo', 'modulo', 'items', 'updatedAt', 'updatedBy']) &&
+        data.empresaCodigo is string && data.empresaCodigo.size() >= 1 && data.empresaCodigo.size() <= 64 && data.empresaCodigo.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.modulo in ['equipos', 'instrumentos', 'historial', 'correctivos', 'ordenesTrabajo', 'calibraciones', 'repuestos', 'movimientosRepuestos', 'tecnicos', 'sistemas'] &&
+        data.items is list && data.items.size() <= 2500 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        data.updatedAt is timestamp &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidEmpresaUsuariosRoster(data) {
+      return data.keys().hasAll(['empresaCodigo', 'miembros', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['empresaCodigo', 'miembros', 'updatedAt', 'updatedBy']) &&
+        data.empresaCodigo is string && data.empresaCodigo.size() >= 1 && data.empresaCodigo.size() <= 64 && data.empresaCodigo.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.miembros is list && data.miembros.size() <= 200 &&
+        (data.miembros.size() == 0 || data.miembros[0] is map) &&
+        data.updatedAt is timestamp &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidCatalogoGlobal(data) {
+      return data.keys().hasAll(['catalogo', 'items', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['catalogo', 'items', 'updatedAt', 'updatedBy']) &&
+        data.catalogo in ['sistemas', 'frecuencias', 'tecnicos', 'empresas_index', 'global_users_index'] &&
+        data.items is list && data.items.size() <= 1000 &&
+        (data.items.size() == 0 || data.items[0] is map || data.items[0] is string) &&
+        data.updatedAt is timestamp &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidDigitalSignFields(data) {
+      return (!('firma_tecnico' in data) || (data.firma_tecnico is string && data.firma_tecnico.size() <= 200000)) &&
+        (!('firma_supervisor' in data) || (data.firma_supervisor is string && data.firma_supervisor.size() <= 200000)) &&
+        (!('firmado_por' in data) || (data.firmado_por is string && data.firmado_por.size() <= 200)) &&
+        (!('firmado_supervisor_por' in data) || (data.firmado_supervisor_por is string && data.firmado_supervisor_por.size() <= 200)) &&
+        (!('fecha_firma_digital' in data) || (data.fecha_firma_digital is string && data.fecha_firma_digital.size() <= 60)) &&
+        (!('ejecucion_digital' in data) || data.ejecucion_digital is bool) &&
+        (!('validado_supervisor' in data) || data.validado_supervisor is bool) &&
+        (!('fecha_validacion_supervisor' in data) || (data.fecha_validacion_supervisor is string && data.fecha_validacion_supervisor.size() <= 60)) &&
+        (!('observacion_supervisor' in data) || (data.observacion_supervisor is string && data.observacion_supervisor.size() <= 2000));
+    }
+
+    function isValidSubcolMeta(data) {
+      return data.empresaCodigo is string && data.empresaCodigo.size() >= 1 && data.empresaCodigo.size() <= 64 && data.empresaCodigo.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.anio is number && data.anio >= 2000 && data.anio <= 2100 &&
+        data.updatedAt is timestamp &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidRegistroHistorialMPDoc(data) {
+      return data.keys().hasAll(['empresaCodigo', 'anio', 'id', 'codigo_eq', 'mes_n', 'fecha_real', 'id_ot', 'comentarios', 'tecnico', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'empresaCodigo', 'anio', 'id', 'codigo_eq', 'mes_n', 'fecha_real', 'id_ot',
+          'comentarios', 'tecnico', 'duracion_horas', 'repuestos_utilizados', 'tareas_completadas', 'frecuencia',
+          'firma_tecnico', 'firma_supervisor', 'firmado_por', 'firmado_supervisor_por',
+          'fecha_firma_digital', 'ejecucion_digital', 'validado_supervisor',
+          'fecha_validacion_supervisor', 'observacion_supervisor',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        isValidSubcolMeta(data) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.codigo_eq is string && data.codigo_eq.size() >= 1 && data.codigo_eq.size() <= 120 &&
+        data.mes_n is number && data.mes_n >= 1 && data.mes_n <= 12 &&
+        data.fecha_real is string && data.fecha_real.size() <= 40 &&
+        data.id_ot is string && data.id_ot.size() >= 1 && data.id_ot.size() <= 120 &&
+        data.comentarios is string && data.comentarios.size() <= 5000 &&
+        data.tecnico is string && data.tecnico.size() <= 200 &&
+        (!('duracion_horas' in data) || data.duracion_horas is number) &&
+        (!('repuestos_utilizados' in data) || (data.repuestos_utilizados is string && data.repuestos_utilizados.size() <= 4000)) &&
+        (!('tareas_completadas' in data) || (data.tareas_completadas is list && data.tareas_completadas.size() <= 200 && (data.tareas_completadas.size() == 0 || data.tareas_completadas[0] is string))) &&
+        (!('frecuencia' in data) || (data.frecuencia is string && data.frecuencia.size() <= 80)) &&
+        isValidDigitalSignFields(data);
+    }
+
+    function isValidOrdenCorrectivoDoc(data) {
+      return data.keys().hasAll(['empresaCodigo', 'anio', 'id_ot', 'codigo_eq', 'cliente', 'fecha_emision', 'falla_reportada', 'fecha_tentativa', 'dias_tolerancia', 'estado', 'fecha_real', 'acciones_realizadas', 'tecnico', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'empresaCodigo', 'anio', 'id_ot', 'codigo_eq', 'cliente', 'fecha_emision',
+          'falla_reportada', 'fecha_tentativa', 'dias_tolerancia', 'estado', 'fecha_real',
+          'acciones_realizadas', 'tecnico', 'repuestos_utilizados', 'costo_estimado', 'prioridad',
+          'firma_tecnico', 'firma_supervisor', 'firmado_por', 'firmado_supervisor_por',
+          'fecha_firma_digital', 'ejecucion_digital', 'validado_supervisor',
+          'fecha_validacion_supervisor', 'observacion_supervisor',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        isValidSubcolMeta(data) &&
+        data.id_ot is string && data.id_ot.size() >= 1 && data.id_ot.size() <= 120 &&
+        data.codigo_eq is string && data.codigo_eq.size() >= 1 && data.codigo_eq.size() <= 120 &&
+        data.cliente is string && data.cliente.size() >= 1 && data.cliente.size() <= 200 &&
+        data.fecha_emision is string && data.fecha_emision.size() <= 40 &&
+        data.falla_reportada is string && data.falla_reportada.size() <= 5000 &&
+        data.fecha_tentativa is string && data.fecha_tentativa.size() <= 40 &&
+        data.dias_tolerancia is number &&
+        data.estado in ['Pendiente', 'Cerrada (A tiempo)', 'Cerrada (Fuera de término)'] &&
+        data.fecha_real is string && data.fecha_real.size() <= 40 &&
+        data.acciones_realizadas is string && data.acciones_realizadas.size() <= 5000 &&
+        data.tecnico is string && data.tecnico.size() <= 200 &&
+        (!('repuestos_utilizados' in data) || (data.repuestos_utilizados is string && data.repuestos_utilizados.size() <= 4000)) &&
+        (!('costo_estimado' in data) || data.costo_estimado is number) &&
+        (!('prioridad' in data) || (data.prioridad is string && data.prioridad.size() <= 40)) &&
+        isValidDigitalSignFields(data);
+    }
+
+    function isValidOrdenTrabajoOTDoc(data) {
+      return data.keys().hasAll(['empresaCodigo', 'anio', 'id_ot', 'codigo_eq', 'cliente', 'fecha_emision', 'trabajo_solicitado', 'fecha_tentativa', 'dias_tolerancia', 'estado', 'fecha_real', 'acciones_realizadas', 'tecnico', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'empresaCodigo', 'anio', 'id_ot', 'codigo_eq', 'cliente', 'fecha_emision',
+          'trabajo_solicitado', 'fecha_tentativa', 'dias_tolerancia', 'estado', 'fecha_real',
+          'acciones_realizadas', 'tecnico', 'materiales_utilizados', 'prioridad',
+          'firma_tecnico', 'firma_supervisor', 'firmado_por', 'firmado_supervisor_por',
+          'fecha_firma_digital', 'ejecucion_digital', 'validado_supervisor',
+          'fecha_validacion_supervisor', 'observacion_supervisor',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        isValidSubcolMeta(data) &&
+        data.id_ot is string && data.id_ot.size() >= 1 && data.id_ot.size() <= 120 &&
+        data.codigo_eq is string && data.codigo_eq.size() >= 1 && data.codigo_eq.size() <= 120 &&
+        data.cliente is string && data.cliente.size() >= 1 && data.cliente.size() <= 200 &&
+        data.fecha_emision is string && data.fecha_emision.size() <= 40 &&
+        data.trabajo_solicitado is string && data.trabajo_solicitado.size() <= 5000 &&
+        data.fecha_tentativa is string && data.fecha_tentativa.size() <= 40 &&
+        data.dias_tolerancia is number &&
+        data.estado in ['Pendiente', 'Cerrada (A tiempo)', 'Cerrada (Fuera de término)'] &&
+        data.fecha_real is string && data.fecha_real.size() <= 40 &&
+        data.acciones_realizadas is string && data.acciones_realizadas.size() <= 5000 &&
+        data.tecnico is string && data.tecnico.size() <= 200 &&
+        (!('materiales_utilizados' in data) || (data.materiales_utilizados is string && data.materiales_utilizados.size() <= 4000)) &&
+        (!('prioridad' in data) || (data.prioridad is string && data.prioridad.size() <= 40)) &&
+        isValidDigitalSignFields(data);
+    }
+
+    function isValidOrdenCalibracionDoc(data) {
+      return data.keys().hasAll(['empresaCodigo', 'anio', 'id_ot', 'codigo_eq', 'cliente', 'instrumento_nombre', 'variable_medicion', 'rango_operacion', 'tolerancia_emp', 'frecuencia_calibracion', 'fecha_emision', 'fecha_programada', 'fecha_tentativa', 'dias_tolerancia', 'estado', 'fecha_real', 'metrologo_laboratorio', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'empresaCodigo', 'anio', 'id_ot', 'codigo_eq', 'cliente', 'instrumento_nombre',
+          'magnitud', 'unidad_medida', 'rango_min', 'rango_max', 'puntos_prueba',
+          'variable_medicion', 'rango_operacion', 'tolerancia_emp', 'frecuencia_calibracion',
+          'patron_utilizado', 'trazabilidad_patron', 'fecha_emision', 'fecha_programada',
+          'fecha_tentativa', 'dias_tolerancia', 'estado', 'fecha_real', 'dictamen',
+          'error_max_hallado', 'numero_certificado', 'metrologo_laboratorio',
+          'puntos_calibracion', 'observaciones', 'repuestos_utilizados', 'proxima_calibracion',
+          'firma_tecnico', 'firma_supervisor', 'firmado_por', 'firmado_supervisor_por',
+          'fecha_firma_digital', 'ejecucion_digital', 'validado_supervisor',
+          'fecha_validacion_supervisor', 'observacion_supervisor',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        isValidSubcolMeta(data) &&
+        data.id_ot is string && data.id_ot.size() >= 1 && data.id_ot.size() <= 120 &&
+        data.codigo_eq is string && data.codigo_eq.size() >= 1 && data.codigo_eq.size() <= 120 &&
+        data.cliente is string && data.cliente.size() >= 1 && data.cliente.size() <= 200 &&
+        data.instrumento_nombre is string && data.instrumento_nombre.size() <= 240 &&
+        (!('magnitud' in data) || (data.magnitud is string && data.magnitud.size() <= 120)) &&
+        (!('unidad_medida' in data) || (data.unidad_medida is string && data.unidad_medida.size() <= 60)) &&
+        (!('rango_min' in data) || data.rango_min is number) &&
+        (!('rango_max' in data) || data.rango_max is number) &&
+        (!('puntos_prueba' in data) || data.puntos_prueba is number) &&
+        data.variable_medicion is string && data.variable_medicion.size() <= 160 &&
+        data.rango_operacion is string && data.rango_operacion.size() <= 160 &&
+        data.tolerancia_emp is string && data.tolerancia_emp.size() <= 160 &&
+        data.frecuencia_calibracion is string && data.frecuencia_calibracion.size() <= 80 &&
+        (!('patron_utilizado' in data) || (data.patron_utilizado is string && data.patron_utilizado.size() <= 300)) &&
+        (!('trazabilidad_patron' in data) || (data.trazabilidad_patron is string && data.trazabilidad_patron.size() <= 300)) &&
+        data.fecha_emision is string && data.fecha_emision.size() <= 40 &&
+        data.fecha_programada is string && data.fecha_programada.size() <= 40 &&
+        data.fecha_tentativa is string && data.fecha_tentativa.size() <= 40 &&
+        data.dias_tolerancia is number &&
+        data.estado in ['Pendiente', 'Conforme (A tiempo)', 'Conforme (Fuera de término)', 'No Conforme / Fuera de Tolerancia'] &&
+        data.fecha_real is string && data.fecha_real.size() <= 40 &&
+        (!('dictamen' in data) || (data.dictamen is string && data.dictamen.size() <= 60)) &&
+        (!('error_max_hallado' in data) || (data.error_max_hallado is string && data.error_max_hallado.size() <= 120)) &&
+        (!('numero_certificado' in data) || (data.numero_certificado is string && data.numero_certificado.size() <= 120)) &&
+        data.metrologo_laboratorio is string && data.metrologo_laboratorio.size() <= 200 &&
+        (!('puntos_calibracion' in data) || (data.puntos_calibracion is list && data.puntos_calibracion.size() <= 100 && (data.puntos_calibracion.size() == 0 || data.puntos_calibracion[0] is map))) &&
+        (!('observaciones' in data) || (data.observaciones is string && data.observaciones.size() <= 5000)) &&
+        (!('repuestos_utilizados' in data) || (data.repuestos_utilizados is string && data.repuestos_utilizados.size() <= 4000)) &&
+        (!('proxima_calibracion' in data) || (data.proxima_calibracion is string && data.proxima_calibracion.size() <= 40)) &&
+        isValidDigitalSignFields(data);
+    }
+
+    function isValidMovimientoRepuestoDoc(data) {
+      return data.keys().hasAll(['empresaCodigo', 'anio', 'id', 'repuesto_id', 'codigo_repuesto', 'nombre_repuesto', 'tipo', 'cantidad', 'stock_anterior', 'stock_nuevo', 'fecha', 'motivo', 'solicitante', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'empresaCodigo', 'anio', 'id', 'repuesto_id', 'codigo_repuesto', 'nombre_repuesto',
+          'tipo', 'cantidad', 'stock_anterior', 'stock_nuevo', 'fecha', 'motivo',
+          'ot_asociada', 'equipo_asociado', 'proveedor', 'numero_factura', 'solicitante',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        isValidSubcolMeta(data) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.repuesto_id is string && data.repuesto_id.size() >= 1 && data.repuesto_id.size() <= 128 &&
+        data.codigo_repuesto is string && data.codigo_repuesto.size() >= 1 && data.codigo_repuesto.size() <= 120 &&
+        data.nombre_repuesto is string && data.nombre_repuesto.size() >= 1 && data.nombre_repuesto.size() <= 240 &&
+        data.tipo in ['Entrada', 'Salida', 'Ajuste'] &&
+        data.cantidad is number &&
+        data.stock_anterior is number &&
+        data.stock_nuevo is number &&
+        data.fecha is string && data.fecha.size() <= 60 &&
+        data.motivo is string && data.motivo.size() <= 1000 &&
+        (!('ot_asociada' in data) || (data.ot_asociada is string && data.ot_asociada.size() <= 120)) &&
+        (!('equipo_asociado' in data) || (data.equipo_asociado is string && data.equipo_asociado.size() <= 120)) &&
+        (!('proveedor' in data) || (data.proveedor is string && data.proveedor.size() <= 200)) &&
+        (!('numero_factura' in data) || (data.numero_factura is string && data.numero_factura.size() <= 120)) &&
+        data.solicitante is string && data.solicitante.size() <= 200;
+    }
+
+    // 4. Collection Rules
+
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isTokenSuperAdmin();
+      allow create: if isVerified() && isValidId(uid) && isValidAdminRecord(incoming()) &&
+        incoming().uid == uid && incoming().createdAt == request.time &&
+        ((isTokenSuperAdmin() && request.auth.uid == uid && incoming().email.lower() == authEmail()) || isSuperAdmin());
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(uid) && isSuperAdmin() && uid != request.auth.uid;
+    }
+
+    match /users/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (
+        request.auth.uid == uid ||
+        isSuperAdmin() ||
+        (resource == null && userExists() && userDoc().activo == true && userDoc().role == 'company_admin') ||
+        (resource != null && isCompanyAdmin(existing().empresaCodigo))
+      );
+      allow list: if isTokenSuperAdmin() || (isVerified() && resource.data.uid == request.auth.uid);
+
+      allow create: if isVerified() && isValidId(uid) && isValidUserProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (isTokenSuperAdmin() && request.auth.uid == uid && incoming().email.lower() == authEmail() && incoming().role == 'super_admin' && incoming().activo == true) ||
+          isSuperAdmin() ||
+          (
+            request.auth.uid == uid &&
+            'inviteId' in incoming() &&
+            incoming().inviteId is string &&
+            isValidId(incoming().inviteId) &&
+            exists(/databases/$(database)/documents/user_invites/$(incoming().inviteId)) &&
+            matchesActiveInvite(incoming(), get(/databases/$(database)/documents/user_invites/$(incoming().inviteId)).data)
+          )
+        );
+
+      allow update: if isVerified() && isValidId(uid) && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            isCompanyAdmin(existing().empresaCodigo) &&
+            existing().role != 'super_admin' &&
+            incoming().role in ['company_admin', 'company_user'] &&
+            incoming().empresaCodigo == existing().empresaCodigo &&
+            incoming().empresaNombre == existing().empresaNombre &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'cargo', 'role', 'permisos', 'activo', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == uid &&
+            existing().activo == true &&
+            incoming().role == existing().role &&
+            incoming().empresaCodigo == existing().empresaCodigo &&
+            incoming().empresaNombre == existing().empresaNombre &&
+            incoming().permisos == existing().permisos &&
+            incoming().activo == existing().activo &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(uid) && (
+        (isSuperAdmin() && uid != request.auth.uid) ||
+        (isCompanyAdmin(existing().empresaCodigo) && existing().role != 'super_admin' && uid != request.auth.uid)
+      );
+    }
+
+    match /user_invites/{inviteId} {
+      allow get: if isVerified() && isValidId(inviteId) && (
+        isSuperAdmin() ||
+        (resource == null && userExists() && userDoc().activo == true && userDoc().role == 'company_admin') ||
+        (resource != null && (existing().email.lower() == authEmail() || isCompanyAdmin(existing().empresaCodigo)))
+      );
+      allow list: if isTokenSuperAdmin() || (isVerified() && resource.data.email == authEmail());
+
+      allow create: if isVerified() && isValidId(inviteId) && isValidUserInvite(incoming()) &&
+        incoming().id == inviteId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            isCompanyAdmin(incoming().empresaCodigo) &&
+            incoming().role in ['company_admin', 'company_user'] &&
+            incoming().empresaCodigo.size() > 0
+          )
+        );
+
+      allow update: if isVerified() && isValidId(inviteId) && isValidUserInvite(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            isCompanyAdmin(existing().empresaCodigo) &&
+            existing().role != 'super_admin' &&
+            incoming().role in ['company_admin', 'company_user'] &&
+            incoming().empresaCodigo == existing().empresaCodigo &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'cargo', 'role', 'permisos', 'activo', 'updatedAt'])
+          ) ||
+          (
+            existing().email.lower() == authEmail() &&
+            existing().activo == true &&
+            (!('claimedUid' in existing()) || existing().claimedUid == '') &&
+            incoming().email == existing().email &&
+            incoming().role == existing().role &&
+            incoming().empresaCodigo == existing().empresaCodigo &&
+            incoming().empresaNombre == existing().empresaNombre &&
+            incoming().permisos == existing().permisos &&
+            incoming().activo == false &&
+            incoming().claimedUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'activo', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(inviteId) && (
+        isSuperAdmin() ||
+        (isCompanyAdmin(existing().empresaCodigo) && existing().role != 'super_admin')
+      );
+    }
+
+    match /empresas/{empresaId} {
+      allow get: if isVerified() && isValidId(empresaId) && isCompanyMember(empresaId);
+      allow list: if isTokenSuperAdmin();
+
+      allow create: if isVerified() && isValidId(empresaId) && isValidEmpresa(incoming()) &&
+        incoming().codigo == empresaId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isSuperAdmin();
+
+      allow update: if isVerified() && isValidId(empresaId) && isValidEmpresa(incoming()) &&
+        incoming().codigo == existing().codigo &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            isCompanyAdmin(empresaId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'rut', 'direccion', 'telefono', 'correo', 'logo', 'trabaja_terceros', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(empresaId) && isSuperAdmin();
+
+      match /datos/{moduloId} {
+        allow get: if isVerified() && isValidId(empresaId) && isValidId(moduloId) && isCompanyMember(empresaId);
+        allow list: if isTokenSuperAdmin();
+
+        allow create: if isVerified() && isValidId(empresaId) && isValidId(moduloId) &&
+          isValidEmpresaModuloDatos(incoming()) &&
+          incoming().empresaCodigo == empresaId &&
+          incoming().modulo == moduloId &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (exists(/databases/$(database)/documents/empresas/$(empresaId)) || existsAfter(/databases/$(database)/documents/empresas/$(empresaId))) &&
+          canWriteCompanyModulo(empresaId, moduloId);
+
+        allow update: if isVerified() && isValidId(empresaId) && isValidId(moduloId) &&
+          isValidEmpresaModuloDatos(incoming()) &&
+          incoming().empresaCodigo == existing().empresaCodigo &&
+          incoming().modulo == existing().modulo &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt', 'updatedBy']) &&
+          canWriteCompanyModulo(empresaId, moduloId);
+
+        allow delete: if isVerified() && isValidId(empresaId) && isValidId(moduloId) && isSuperAdmin();
+      }
+
+      match /historial/{recordId} {
+        allow get: if isVerified() && isValidId(empresaId) && isValidId(recordId) && isCompanyMember(empresaId);
+        allow list: if isVerified() && isValidId(empresaId) && isCompanyMember(empresaId);
+
+        allow create: if isVerified() && isValidId(empresaId) && isValidId(recordId) &&
+          isValidRegistroHistorialMPDoc(incoming()) &&
+          incoming().empresaCodigo == empresaId &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (exists(/databases/$(database)/documents/empresas/$(empresaId)) || existsAfter(/databases/$(database)/documents/empresas/$(empresaId))) &&
+          canWriteCompanyModulo(empresaId, 'historial');
+
+        allow update: if isVerified() && isValidId(empresaId) && isValidId(recordId) &&
+          isValidRegistroHistorialMPDoc(incoming()) &&
+          incoming().empresaCodigo == existing().empresaCodigo &&
+          incoming().codigo_eq == existing().codigo_eq &&
+          incoming().id_ot == existing().id_ot &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time && (
+            canWriteCompanyModulo(empresaId, 'historial') && (
+              isSuperAdmin() ||
+              isCompanyAdmin(empresaId) ||
+              hasAct('crear_editar') ||
+              (canCloseOrValidateCompanyModulo(empresaId, 'historial') && incoming().diff(existing()).affectedKeys().hasOnly([
+                'anio', 'id', 'mes_n', 'fecha_real', 'comentarios', 'tecnico', 'duracion_horas',
+                'repuestos_utilizados', 'tareas_completadas', 'frecuencia',
+                'firma_tecnico', 'firma_supervisor', 'firmado_por', 'firmado_supervisor_por',
+                'fecha_firma_digital', 'ejecucion_digital', 'validado_supervisor',
+                'fecha_validacion_supervisor', 'observacion_supervisor', 'updatedAt', 'updatedBy'
+              ]))
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(empresaId) && isValidId(recordId) &&
+          canDeleteCompanyModuloRecord(empresaId, 'historial');
+      }
+
+      match /correctivos/{orderId} {
+        allow get: if isVerified() && isValidId(empresaId) && isValidId(orderId) && isCompanyMember(empresaId);
+        allow list: if isVerified() && isValidId(empresaId) && isCompanyMember(empresaId);
+
+        allow create: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          isValidOrdenCorrectivoDoc(incoming()) &&
+          incoming().empresaCodigo == empresaId &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (exists(/databases/$(database)/documents/empresas/$(empresaId)) || existsAfter(/databases/$(database)/documents/empresas/$(empresaId))) &&
+          canWriteCompanyModulo(empresaId, 'correctivos');
+
+        allow update: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          isValidOrdenCorrectivoDoc(incoming()) &&
+          incoming().empresaCodigo == existing().empresaCodigo &&
+          incoming().id_ot == existing().id_ot &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time && (
+            canWriteCompanyModulo(empresaId, 'correctivos') && (
+              isSuperAdmin() ||
+              isCompanyAdmin(empresaId) ||
+              hasAct('crear_editar') ||
+              hasAct('emitir_ordenes') ||
+              (canCloseOrValidateCompanyModulo(empresaId, 'correctivos') && incoming().diff(existing()).affectedKeys().hasOnly([
+                'anio', 'estado', 'fecha_real', 'tecnico', 'acciones_realizadas', 'repuestos_utilizados',
+                'firma_tecnico', 'firma_supervisor', 'firmado_por', 'firmado_supervisor_por',
+                'fecha_firma_digital', 'ejecucion_digital', 'validado_supervisor',
+                'fecha_validacion_supervisor', 'observacion_supervisor', 'updatedAt', 'updatedBy'
+              ]))
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          canDeleteCompanyModuloRecord(empresaId, 'correctivos');
+      }
+
+      match /ordenesTrabajo/{orderId} {
+        allow get: if isVerified() && isValidId(empresaId) && isValidId(orderId) && isCompanyMember(empresaId);
+        allow list: if isVerified() && isValidId(empresaId) && isCompanyMember(empresaId);
+
+        allow create: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          isValidOrdenTrabajoOTDoc(incoming()) &&
+          incoming().empresaCodigo == empresaId &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (exists(/databases/$(database)/documents/empresas/$(empresaId)) || existsAfter(/databases/$(database)/documents/empresas/$(empresaId))) &&
+          canWriteCompanyModulo(empresaId, 'ordenesTrabajo');
+
+        allow update: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          isValidOrdenTrabajoOTDoc(incoming()) &&
+          incoming().empresaCodigo == existing().empresaCodigo &&
+          incoming().id_ot == existing().id_ot &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time && (
+            canWriteCompanyModulo(empresaId, 'ordenesTrabajo') && (
+              isSuperAdmin() ||
+              isCompanyAdmin(empresaId) ||
+              hasAct('crear_editar') ||
+              hasAct('emitir_ordenes') ||
+              (canCloseOrValidateCompanyModulo(empresaId, 'ordenesTrabajo') && incoming().diff(existing()).affectedKeys().hasOnly([
+                'anio', 'estado', 'fecha_real', 'tecnico', 'acciones_realizadas', 'materiales_utilizados',
+                'firma_tecnico', 'firma_supervisor', 'firmado_por', 'firmado_supervisor_por',
+                'fecha_firma_digital', 'ejecucion_digital', 'validado_supervisor',
+                'fecha_validacion_supervisor', 'observacion_supervisor', 'updatedAt', 'updatedBy'
+              ]))
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          canDeleteCompanyModuloRecord(empresaId, 'ordenesTrabajo');
+      }
+
+      match /calibraciones/{orderId} {
+        allow get: if isVerified() && isValidId(empresaId) && isValidId(orderId) && isCompanyMember(empresaId);
+        allow list: if isVerified() && isValidId(empresaId) && isCompanyMember(empresaId);
+
+        allow create: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          isValidOrdenCalibracionDoc(incoming()) &&
+          incoming().empresaCodigo == empresaId &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (exists(/databases/$(database)/documents/empresas/$(empresaId)) || existsAfter(/databases/$(database)/documents/empresas/$(empresaId))) &&
+          canWriteCompanyModulo(empresaId, 'calibraciones');
+
+        allow update: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          isValidOrdenCalibracionDoc(incoming()) &&
+          incoming().empresaCodigo == existing().empresaCodigo &&
+          incoming().id_ot == existing().id_ot &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time && (
+            canWriteCompanyModulo(empresaId, 'calibraciones') && (
+              isSuperAdmin() ||
+              isCompanyAdmin(empresaId) ||
+              hasAct('crear_editar') ||
+              hasAct('emitir_ordenes') ||
+              (canCloseOrValidateCompanyModulo(empresaId, 'calibraciones') && incoming().diff(existing()).affectedKeys().hasOnly([
+                'anio', 'estado', 'fecha_real', 'dictamen', 'error_max_hallado', 'patron_utilizado',
+                'trazabilidad_patron', 'metrologo_laboratorio', 'puntos_calibracion', 'magnitud',
+                'unidad_medida', 'rango_min', 'rango_max', 'puntos_prueba', 'variable_medicion',
+                'rango_operacion', 'tolerancia_emp', 'observaciones', 'repuestos_utilizados',
+                'numero_certificado', 'proxima_calibracion',
+                'firma_tecnico', 'firma_supervisor', 'firmado_por', 'firmado_supervisor_por',
+                'fecha_firma_digital', 'ejecucion_digital', 'validado_supervisor',
+                'fecha_validacion_supervisor', 'observacion_supervisor', 'updatedAt', 'updatedBy'
+              ]))
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(empresaId) && isValidId(orderId) &&
+          canDeleteCompanyModuloRecord(empresaId, 'calibraciones');
+      }
+
+      match /movimientosRepuestos/{movId} {
+        allow get: if isVerified() && isValidId(empresaId) && isValidId(movId) && isCompanyMember(empresaId);
+        allow list: if isVerified() && isValidId(empresaId) && isCompanyMember(empresaId);
+
+        allow create: if isVerified() && isValidId(empresaId) && isValidId(movId) &&
+          isValidMovimientoRepuestoDoc(incoming()) &&
+          incoming().empresaCodigo == empresaId &&
+          incoming().id == movId &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (exists(/databases/$(database)/documents/empresas/$(empresaId)) || existsAfter(/databases/$(database)/documents/empresas/$(empresaId))) &&
+          canWriteCompanyModulo(empresaId, 'movimientosRepuestos');
+
+        allow update: if isVerified() && isValidId(empresaId) && isValidId(movId) &&
+          isValidMovimientoRepuestoDoc(incoming()) &&
+          incoming().empresaCodigo == existing().empresaCodigo &&
+          incoming().id == existing().id &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          isSuperAdmin();
+
+        allow delete: if isVerified() && isValidId(empresaId) && isValidId(movId) &&
+          canDeleteCompanyModuloRecord(empresaId, 'movimientosRepuestos');
+      }
+
+      match /config/{docId} {
+        allow get: if isVerified() && isValidId(empresaId) && isValidId(docId) && isCompanyAdmin(empresaId);
+        allow list: if isTokenSuperAdmin();
+
+        allow create: if isVerified() && isValidId(empresaId) && isValidId(docId) &&
+          docId == 'usuarios' &&
+          isValidEmpresaUsuariosRoster(incoming()) &&
+          incoming().empresaCodigo == empresaId &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (exists(/databases/$(database)/documents/empresas/$(empresaId)) || existsAfter(/databases/$(database)/documents/empresas/$(empresaId))) &&
+          isCompanyAdmin(empresaId);
+
+        allow update: if isVerified() && isValidId(empresaId) && isValidId(docId) &&
+          docId == 'usuarios' &&
+          isValidEmpresaUsuariosRoster(incoming()) &&
+          incoming().empresaCodigo == existing().empresaCodigo &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['miembros', 'updatedAt', 'updatedBy']) &&
+          isCompanyAdmin(empresaId);
+
+        allow delete: if isVerified() && isValidId(empresaId) && isValidId(docId) && isSuperAdmin();
+      }
+    }
+
+    match /catalogos/{catalogoId} {
+      allow get: if isVerified() && isValidId(catalogoId) && (
+        (catalogoId in ['sistemas', 'frecuencias'] && isActiveUser()) ||
+        (catalogoId in ['tecnicos', 'empresas_index', 'global_users_index'] && isSuperAdmin())
+      );
+      allow list: if isTokenSuperAdmin();
+
+      allow create: if isVerified() && isValidId(catalogoId) &&
+        isValidCatalogoGlobal(incoming()) &&
+        incoming().catalogo == catalogoId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isSuperAdmin();
+
+      allow update: if isVerified() && isValidId(catalogoId) &&
+        isValidCatalogoGlobal(incoming()) &&
+        incoming().catalogo == existing().catalogo &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt', 'updatedBy']) &&
+        isSuperAdmin();
+
+      allow delete: if isVerified() && isValidId(catalogoId) && isSuperAdmin();
+    }
+  }
+}

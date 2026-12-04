@@ -1,0 +1,343 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro explícito de Administrador General del CMMS.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "nombre", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil activo de usuario autenticado con su empresa asignada y permisos granulares RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "cargo": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "company_admin", "company_user"] },
+        "empresaCodigo": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "empresaNombre": { "type": "string", "maxLength": 200 },
+        "permisos": { "type": "object" },
+        "activo": { "type": "boolean" },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "nombre", "role", "empresaCodigo", "empresaNombre", "permisos", "activo", "createdAt", "updatedAt"]
+    },
+    "UserInvite": {
+      "title": "UserInvite",
+      "description": "Invitación / pre-autorización de acceso por correo y empresa con permisos asignados.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "cargo": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "company_admin", "company_user"] },
+        "empresaCodigo": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "empresaNombre": { "type": "string", "maxLength": 200 },
+        "permisos": { "type": "object" },
+        "activo": { "type": "boolean" },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "nombre", "role", "empresaCodigo", "empresaNombre", "permisos", "activo", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Empresa": {
+      "title": "Empresa",
+      "description": "Empresa / Planta industrial cliente registrada en el CMMS.",
+      "type": "object",
+      "properties": {
+        "codigo": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "rut": { "type": "string", "maxLength": 40 },
+        "direccion": { "type": "string", "maxLength": 300 },
+        "telefono": { "type": "string", "maxLength": 60 },
+        "correo": { "type": "string", "maxLength": 200 },
+        "logo": { "type": "string", "maxLength": 450000 },
+        "trabaja_terceros": { "type": "boolean", "description": "Indica si la empresa presta mantenimiento a terceros." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codigo", "nombre", "rut", "direccion", "telefono", "correo", "createdAt", "updatedAt"]
+    },
+    "EmpresaModuloDatos": {
+      "title": "EmpresaModuloDatos",
+      "description": "Colección de datos operativos de una empresa para un módulo CMMS específico.",
+      "type": "object",
+      "properties": {
+        "empresaCodigo": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "modulo": {
+          "type": "string",
+          "enum": ["equipos", "instrumentos", "historial", "correctivos", "ordenesTrabajo", "calibraciones", "repuestos", "movimientosRepuestos", "tecnicos", "sistemas"]
+        },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["empresaCodigo", "modulo", "items", "updatedAt", "updatedBy"]
+    },
+    "EmpresaUsuariosRoster": {
+      "title": "EmpresaUsuariosRoster",
+      "description": "Directorio de usuarios e invitaciones pertenecientes a una empresa.",
+      "type": "object",
+      "properties": {
+        "empresaCodigo": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "miembros": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["empresaCodigo", "miembros", "updatedAt", "updatedBy"]
+    },
+    "CatalogoGlobal": {
+      "title": "CatalogoGlobal",
+      "description": "Catálogos técnicos globales (Sistemas, Frecuencias, Cuadrilla de Técnicos).",
+      "type": "object",
+      "properties": {
+        "catalogo": { "type": "string", "enum": ["sistemas", "frecuencias", "tecnicos", "empresas_index", "global_users_index"] },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["catalogo", "items", "updatedAt", "updatedBy"]
+    },
+    "RegistroHistorialMPDoc": {
+      "title": "RegistroHistorialMPDoc",
+      "description": "Registro individual de cierre preventivo (MP) almacenado en subcolección por empresa.",
+      "type": "object",
+      "properties": {
+        "empresaCodigo": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anio": { "type": "number" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "codigo_eq": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mes_n": { "type": "number" },
+        "fecha_real": { "type": "string", "maxLength": 40 },
+        "id_ot": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "comentarios": { "type": "string", "maxLength": 5000 },
+        "tecnico": { "type": "string", "maxLength": 200 },
+        "duracion_horas": { "type": "number" },
+        "repuestos_utilizados": { "type": "string", "maxLength": 4000 },
+        "tareas_completadas": { "type": "array" },
+        "frecuencia": { "type": "string", "maxLength": 80 },
+        "firma_tecnico": { "type": "string", "maxLength": 200000 },
+        "firma_supervisor": { "type": "string", "maxLength": 200000 },
+        "firmado_por": { "type": "string", "maxLength": 200 },
+        "firmado_supervisor_por": { "type": "string", "maxLength": 200 },
+        "fecha_firma_digital": { "type": "string", "maxLength": 60 },
+        "ejecucion_digital": { "type": "boolean" },
+        "validado_supervisor": { "type": "boolean" },
+        "fecha_validacion_supervisor": { "type": "string", "maxLength": 60 },
+        "observacion_supervisor": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["empresaCodigo", "anio", "id", "codigo_eq", "mes_n", "fecha_real", "id_ot", "comentarios", "tecnico", "updatedAt", "updatedBy"]
+    },
+    "OrdenCorrectivoDoc": {
+      "title": "OrdenCorrectivoDoc",
+      "description": "Orden correctiva (MC) individual almacenada en subcolección por empresa.",
+      "type": "object",
+      "properties": {
+        "empresaCodigo": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anio": { "type": "number" },
+        "id_ot": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "codigo_eq": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "cliente": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fecha_emision": { "type": "string", "maxLength": 40 },
+        "falla_reportada": { "type": "string", "maxLength": 5000 },
+        "fecha_tentativa": { "type": "string", "maxLength": 40 },
+        "dias_tolerancia": { "type": "number" },
+        "estado": { "type": "string", "enum": ["Pendiente", "Cerrada (A tiempo)", "Cerrada (Fuera de término)"] },
+        "fecha_real": { "type": "string", "maxLength": 40 },
+        "acciones_realizadas": { "type": "string", "maxLength": 5000 },
+        "tecnico": { "type": "string", "maxLength": 200 },
+        "repuestos_utilizados": { "type": "string", "maxLength": 4000 },
+        "costo_estimado": { "type": "number" },
+        "prioridad": { "type": "string", "maxLength": 40 },
+        "firma_tecnico": { "type": "string", "maxLength": 200000 },
+        "firma_supervisor": { "type": "string", "maxLength": 200000 },
+        "firmado_por": { "type": "string", "maxLength": 200 },
+        "firmado_supervisor_por": { "type": "string", "maxLength": 200 },
+        "fecha_firma_digital": { "type": "string", "maxLength": 60 },
+        "ejecucion_digital": { "type": "boolean" },
+        "validado_supervisor": { "type": "boolean" },
+        "fecha_validacion_supervisor": { "type": "string", "maxLength": 60 },
+        "observacion_supervisor": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["empresaCodigo", "anio", "id_ot", "codigo_eq", "cliente", "fecha_emision", "falla_reportada", "fecha_tentativa", "dias_tolerancia", "estado", "fecha_real", "acciones_realizadas", "tecnico", "updatedAt", "updatedBy"]
+    },
+    "OrdenTrabajoOTDoc": {
+      "title": "OrdenTrabajoOTDoc",
+      "description": "Orden de trabajo (OT) individual almacenada en subcolección por empresa.",
+      "type": "object",
+      "properties": {
+        "empresaCodigo": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anio": { "type": "number" },
+        "id_ot": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "codigo_eq": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "cliente": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fecha_emision": { "type": "string", "maxLength": 40 },
+        "trabajo_solicitado": { "type": "string", "maxLength": 5000 },
+        "fecha_tentativa": { "type": "string", "maxLength": 40 },
+        "dias_tolerancia": { "type": "number" },
+        "estado": { "type": "string", "enum": ["Pendiente", "Cerrada (A tiempo)", "Cerrada (Fuera de término)"] },
+        "fecha_real": { "type": "string", "maxLength": 40 },
+        "acciones_realizadas": { "type": "string", "maxLength": 5000 },
+        "tecnico": { "type": "string", "maxLength": 200 },
+        "materiales_utilizados": { "type": "string", "maxLength": 4000 },
+        "prioridad": { "type": "string", "maxLength": 40 },
+        "firma_tecnico": { "type": "string", "maxLength": 200000 },
+        "firma_supervisor": { "type": "string", "maxLength": 200000 },
+        "firmado_por": { "type": "string", "maxLength": 200 },
+        "firmado_supervisor_por": { "type": "string", "maxLength": 200 },
+        "fecha_firma_digital": { "type": "string", "maxLength": 60 },
+        "ejecucion_digital": { "type": "boolean" },
+        "validado_supervisor": { "type": "boolean" },
+        "fecha_validacion_supervisor": { "type": "string", "maxLength": 60 },
+        "observacion_supervisor": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["empresaCodigo", "anio", "id_ot", "codigo_eq", "cliente", "fecha_emision", "trabajo_solicitado", "fecha_tentativa", "dias_tolerancia", "estado", "fecha_real", "acciones_realizadas", "tecnico", "updatedAt", "updatedBy"]
+    },
+    "OrdenCalibracionDoc": {
+      "title": "OrdenCalibracionDoc",
+      "description": "Orden / certificado de calibración (CAL) individual en subcolección por empresa.",
+      "type": "object",
+      "properties": {
+        "empresaCodigo": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anio": { "type": "number" },
+        "id_ot": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "codigo_eq": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "cliente": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "instrumento_nombre": { "type": "string", "maxLength": 240 },
+        "magnitud": { "type": "string", "maxLength": 120 },
+        "unidad_medida": { "type": "string", "maxLength": 60 },
+        "rango_min": { "type": "number" },
+        "rango_max": { "type": "number" },
+        "puntos_prueba": { "type": "number" },
+        "variable_medicion": { "type": "string", "maxLength": 160 },
+        "rango_operacion": { "type": "string", "maxLength": 160 },
+        "tolerancia_emp": { "type": "string", "maxLength": 160 },
+        "frecuencia_calibracion": { "type": "string", "maxLength": 80 },
+        "patron_utilizado": { "type": "string", "maxLength": 300 },
+        "trazabilidad_patron": { "type": "string", "maxLength": 300 },
+        "fecha_emision": { "type": "string", "maxLength": 40 },
+        "fecha_programada": { "type": "string", "maxLength": 40 },
+        "fecha_tentativa": { "type": "string", "maxLength": 40 },
+        "dias_tolerancia": { "type": "number" },
+        "estado": { "type": "string", "enum": ["Pendiente", "Conforme (A tiempo)", "Conforme (Fuera de término)", "No Conforme / Fuera de Tolerancia"] },
+        "fecha_real": { "type": "string", "maxLength": 40 },
+        "dictamen": { "type": "string", "maxLength": 60 },
+        "error_max_hallado": { "type": "string", "maxLength": 120 },
+        "numero_certificado": { "type": "string", "maxLength": 120 },
+        "metrologo_laboratorio": { "type": "string", "maxLength": 200 },
+        "puntos_calibracion": { "type": "array" },
+        "observaciones": { "type": "string", "maxLength": 5000 },
+        "repuestos_utilizados": { "type": "string", "maxLength": 4000 },
+        "proxima_calibracion": { "type": "string", "maxLength": 40 },
+        "firma_tecnico": { "type": "string", "maxLength": 200000 },
+        "firma_supervisor": { "type": "string", "maxLength": 200000 },
+        "firmado_por": { "type": "string", "maxLength": 200 },
+        "firmado_supervisor_por": { "type": "string", "maxLength": 200 },
+        "fecha_firma_digital": { "type": "string", "maxLength": 60 },
+        "ejecucion_digital": { "type": "boolean" },
+        "validado_supervisor": { "type": "boolean" },
+        "fecha_validacion_supervisor": { "type": "string", "maxLength": 60 },
+        "observacion_supervisor": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["empresaCodigo", "anio", "id_ot", "codigo_eq", "cliente", "instrumento_nombre", "variable_medicion", "rango_operacion", "tolerancia_emp", "frecuencia_calibracion", "fecha_emision", "fecha_programada", "fecha_tentativa", "dias_tolerancia", "estado", "fecha_real", "metrologo_laboratorio", "updatedAt", "updatedBy"]
+    },
+    "MovimientoRepuestoDoc": {
+      "title": "MovimientoRepuestoDoc",
+      "description": "Movimiento individual de inventario (Entrada, Salida, Ajuste) en subcolección por empresa.",
+      "type": "object",
+      "properties": {
+        "empresaCodigo": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anio": { "type": "number" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "repuesto_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "codigo_repuesto": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nombre_repuesto": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "tipo": { "type": "string", "enum": ["Entrada", "Salida", "Ajuste"] },
+        "cantidad": { "type": "number" },
+        "stock_anterior": { "type": "number" },
+        "stock_nuevo": { "type": "number" },
+        "fecha": { "type": "string", "maxLength": 60 },
+        "motivo": { "type": "string", "maxLength": 1000 },
+        "ot_asociada": { "type": "string", "maxLength": 120 },
+        "equipo_asociado": { "type": "string", "maxLength": 120 },
+        "proveedor": { "type": "string", "maxLength": 200 },
+        "numero_factura": { "type": "string", "maxLength": 120 },
+        "solicitante": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["empresaCodigo", "anio", "id", "repuesto_id", "codigo_repuesto", "nombre_repuesto", "tipo", "cantidad", "stock_anterior", "stock_nuevo", "fecha", "motivo", "solicitante", "updatedAt", "updatedBy"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administradores generales registrados."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfiles activos de usuarios autenticados con empresa y permisos."
+    },
+    "/user_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/UserInvite" },
+      "description": "Autorizaciones de acceso por correo electrónico creadas por Super Admin o Admin de Empresa."
+    },
+    "/empresas/{empresaId}": {
+      "schema": { "$ref": "#/entities/Empresa" },
+      "description": "Empresas / Plantas industrial registradas."
+    },
+    "/empresas/{empresaId}/datos/{moduloId}": {
+      "schema": { "$ref": "#/entities/EmpresaModuloDatos" },
+      "description": "Catálogos operativos de baja cardinalidad aislados por empresa."
+    },
+    "/empresas/{empresaId}/historial/{recordId}": {
+      "schema": { "$ref": "#/entities/RegistroHistorialMPDoc" },
+      "description": "Cierres preventivos individuales aislados por empresa."
+    },
+    "/empresas/{empresaId}/correctivos/{orderId}": {
+      "schema": { "$ref": "#/entities/OrdenCorrectivoDoc" },
+      "description": "Órdenes correctivas individuales aisladas por empresa."
+    },
+    "/empresas/{empresaId}/ordenesTrabajo/{orderId}": {
+      "schema": { "$ref": "#/entities/OrdenTrabajoOTDoc" },
+      "description": "Órdenes de trabajo individuales aisladas por empresa."
+    },
+    "/empresas/{empresaId}/calibraciones/{orderId}": {
+      "schema": { "$ref": "#/entities/OrdenCalibracionDoc" },
+      "description": "Órdenes y certificados de calibración individuales aislados por empresa."
+    },
+    "/empresas/{empresaId}/movimientosRepuestos/{movId}": {
+      "schema": { "$ref": "#/entities/MovimientoRepuestoDoc" },
+      "description": "Movimientos de inventario individuales aislados por empresa."
+    },
+    "/empresas/{empresaId}/config/{docId}": {
+      "schema": { "$ref": "#/entities/EmpresaUsuariosRoster" },
+      "description": "Directorio de miembros y permisos administrado por la empresa."
+    },
+    "/catalogos/{catalogoId}": {
+      "schema": { "$ref": "#/entities/CatalogoGlobal" },
+      "description": "Catálogos globales de sistemas, frecuencias y técnicos."
+    }
+  }
+}
